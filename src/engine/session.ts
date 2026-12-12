@@ -90,24 +90,23 @@ export const settingsSchema = z.object({
 })
 export type Settings = z.infer<typeof settingsSchema>
 export const defaults: Settings = {
-  difficulty: 3, theme: 'system', reducedMotion: false, sound: false, compact: false, tutorial: true,
+  difficulty: 3, theme: 'dark', reducedMotion: false, sound: false, compact: false, tutorial: true,
   games: presets.sections['zap-n'].defaultSelected as ZapGame[], presets: {},
 }
 
 const defaultScores = { correct: 1, wrong: 0, skip: 0 }
-export function defaultStage(game: Game, mode: Mode, settings: Settings): Stage {
-  const custom = settings.presets[game]
-  if (custom?.game === game && mode !== 'practice') return custom
-  const practice = mode === 'practice', difficulty = practice && settings.difficulty > 2 ? 2 : settings.difficulty
+export function defaultStage(game: Game, mode: Mode): Stage {
+  const practice = mode === 'practice', difficulty = practice ? 2 : 3
   if (zapIds.includes(game as ZapGame)) {
     const zap = game as ZapGame
-    const rounds = zap === 'grill-master' ? null : practice ? (zap === 'shapeshift' || zap === 'code-compare' || zap === 'the-switch' ? 12 : 5) : zap === 'shapeshift' ? 40 + difficulty * 20 : null
-    return { kind: 'zap', game: zap, difficulty, seconds: practice && zap === 'grill-master' ? 45 : 120, rounds }
+    const preset = presets.sections['zap-n'].games[zap]
+    const brief = zap === 'grill-master' ? null : ['shapeshift', 'code-compare', 'the-switch'].includes(zap) ? 12 : 5
+    return { kind: 'zap', game: zap, difficulty, seconds: practice ? (brief ? 120 : 45) : preset.seconds, rounds: practice ? brief : preset.rounds }
   }
   const quant = game as QuantGame
   if (quant === 'classic-80-in-8') {
     const c = presets.bonus[quant]
-    return { kind: 'quant', game: quant, difficulty: 1, count: practice ? 10 : c.questionCount,
+    return { kind: 'quant', game: quant, difficulty, count: practice ? 10 : c.questionCount,
       seconds: practice ? 0 : c.examSeconds, itemSeconds: 0, typed: false,
       families: c.families,
       scoring: { correct: c.correct, wrong: c.wrong, skip: c.skip } }
@@ -116,8 +115,8 @@ export function defaultStage(game: Game, mode: Mode, settings: Settings): Stage 
   return {
     kind: 'quant', game: quant, difficulty, count: practice ? 10 : preset.questionCount,
     seconds: practice ? 0 : preset.examSeconds, itemSeconds: practice ? 0 : (preset.questionSeconds ?? 0),
-    scoring: quant === 'numberlogic' || quant === 'beat-the-odds' ? preset.scoring as typeof defaultScores : defaultScores,
-    families: practice && 'practiceFamilies' in preset ? preset.practiceFamilies : [], typed: false,
+    scoring: 'scoring' in preset ? preset.scoring : defaultScores,
+    families: preset.families, typed: false,
   }
 }
 
@@ -177,7 +176,7 @@ export function begin(challenge: Challenge, id: string, timestamp = now()): Atte
 }
 
 export type AttemptAction =
-  | { type: 'tick' | 'skip' | 'submit' | 'next' | 'continue' | 'pause' }
+  | { type: 'tick' | 'back' | 'skip' | 'submit' | 'next' | 'continue' | 'pause' }
   | { type: 'draft'; draft: Draft }
   | { type: 'zap'; action: ZapAction }
 
@@ -188,16 +187,30 @@ function finish(a: Attempt, result: StageResult): Attempt {
 function quantStep(a: Attempt, stage: QuantStage, action: AttemptAction, time: number): Attempt {
   const globalExpired = stage.seconds > 0 && time >= stage.seconds * 1000
   const itemExpired = stage.itemSeconds > 0 && time - a.itemAt >= stage.itemSeconds * 1000
-  const feedback = a.answers.some(answer => answer.index === a.index)
+  const feedback = a.mode === 'practice' && a.answers.some(answer => answer.index === a.index)
   if (!globalExpired && (!itemExpired || feedback) && action.type === 'tick') return a
   const qs = plannedQuestions(a, a.stageIndex)
   const q = qs[a.index]
   const done = (state: Attempt) => finish(state, { kind: 'quant', game: stage.game, elapsed: stage.seconds ? Math.min(time, stage.seconds * 1000) : time,
     answers: state.answers, fingerprints: qs.map(q => q.signature) })
-  const next = (state: Attempt) => a.index + 1 >= qs.length ? done(state) : {
-    ...state, index: a.index + 1, itemAt: time, draft: initialDraft(qs[a.index + 1]),
-  }
+  const revisit = stage.game === 'numberlogic' && a.mode === 'timed'
+  const goTo = (state: Attempt, index: number) => ({
+    ...state, index, itemAt: time,
+    draft: (revisit && state.answers.find(answer => answer.index === index)?.draft) || initialDraft(qs[index]),
+  })
+  const next = (state: Attempt) => a.index + 1 >= qs.length ? done(state) : goTo(state, a.index + 1)
   const respond = (index: number, draft: Draft | null) => ({ index, draft, elapsed: time, ...grade(qs[index], draft, stage.scoring) })
+  // NumberLogic permits revisiting any earlier item on the same section clock.
+  // Keep the answer list ordered and replace, never append, when moving forward again.
+  if (globalExpired && revisit) {
+    const current = a.draft && canSubmit(q, a.draft) ? a.draft : null
+    return done({ ...a, answers: qs.map((_, i) => i === a.index ? respond(i, current) : a.answers[i] ?? respond(i, null)) })
+  }
+  if (revisit && action.type === 'back' && a.index > 0) {
+    const saved = [...a.answers]
+    saved[a.index] = respond(a.index, a.draft && canSubmit(q, a.draft) ? a.draft : null)
+    return goTo({ ...a, answers: saved }, a.index - 1)
+  }
   if (globalExpired) {
     const current = !feedback && (q.kind === 'interval' || q.kind === 'ranking') && a.draft && canSubmit(q, a.draft) ? a.draft : null
     const pending = qs.slice(a.index + Number(feedback)).map((_, i) => {
@@ -211,7 +224,9 @@ function quantStep(a: Attempt, stage: QuantStage, action: AttemptAction, time: n
     const draft = action.type === 'skip' && !itemExpired ? null : itemExpired && q.kind !== 'interval' && q.kind !== 'ranking' ? null : a.draft
     const valid = draft && canSubmit(q, draft) ? draft : null
     if (action.type === 'submit' && !itemExpired && !valid) return a
-    const updated = { ...a, answers: [...a.answers, respond(a.index, valid)] }
+    const answers = [...a.answers]
+    answers[a.index] = respond(a.index, valid)
+    const updated = { ...a, answers }
     return a.mode === 'practice' ? updated : next(updated)
   }
   if (action.type === 'draft' && action.draft.kind === q.kind) return { ...a, draft: action.draft }
@@ -228,8 +243,20 @@ export function reduceAttempt(a: Attempt, action: AttemptAction, timestamp = now
         { ...a, pausedAt: null, pausedMs: a.pausedMs + timestamp - a.pausedAt }
     } else if (a.pausedAt === null) {
       const time = elapsed(a, timestamp)
-      if (stage.kind === 'quant') result = quantStep(a, stage, action, time)
-      else {
+      if (stage.kind === 'quant') {
+        // Background tabs can miss several item deadlines. Advance from each
+        // scheduled boundary, and never apply a late click to the next item.
+        const itemMs = stage.itemSeconds * 1000
+        const end = stage.seconds ? Math.min(time, stage.seconds * 1000) : time
+        if (itemMs && a.mode !== 'practice' && a.itemAt + itemMs <= end) {
+          while (result.phase === 'playing' && result.itemAt + itemMs <= end) {
+            result = quantStep(result, stage, { type: 'tick' }, result.itemAt + itemMs)
+          }
+          if (result.phase === 'playing' && stage.seconds && end === stage.seconds * 1000) {
+            result = quantStep(result, stage, { type: 'tick' }, end)
+          }
+        } else result = quantStep(a, stage, action, time)
+      } else {
         const config = configFor(a, a.stageIndex, stage)
         const zap = action.type === 'zap' ? playZap(config, a.zap!, time, action.action) : tickZap(config, a.zap!, time)
         if (time >= config.duration || zapFinished(config, zap)) {

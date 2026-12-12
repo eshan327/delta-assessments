@@ -1,52 +1,45 @@
 {
-  "version": 1,
+  "version": 2,
   "sections": {
     "beat-the-odds": {
-      "title": "Beat The Odds", "examSeconds": 1500, "questionSeconds": 90,
-      "practiceFamilies": ["dice-outcomes", "dice-statistics", "coins", "lotteries", "odds", "quotes"],
-      "questionCount": 20, "countEditable": true, "timingEditable": true,
-      "scoring": {"correct": 1, "wrong": -1, "skip": 0},
-      "modeNote": "25-minute window from 2026 invitation; item count and per-question clock are editable practice defaults"
+      "examSeconds": 1500, "questionSeconds": 90, "questionCount": 15,
+      "families": ["dice-outcomes", "coins", "cards", "dice-statistics", "lotteries", "finite-sampling", "urn", "odds", "quotes", "geometric", "random-walk", "redraw", "conditional-value", "bayes"],
+      "scoring": {"correct": 1, "wrong": -1, "skip": 0}
     },
     "numberlogic": {
-      "title": "NumberLogic", "examSeconds": 1500, "questionSeconds": null,
-      "practiceFamilies": ["first-difference", "second-difference", "geometric", "affine-recurrence", "row-rules"],
-      "questionCount": 26, "countEditable": true, "timingEditable": true,
-      "scoring": {"correct": 1, "wrong": -1, "skip": 0},
-      "modeNote": "25-minute window from 2026 invitation; 26 question practice count from third-party references"
+      "examSeconds": 1500, "questionSeconds": null, "questionCount": 26,
+      "families": ["first-difference", "geometric", "second-difference", "affine-recurrence", "alternating-steps", "two-lanes", "powers", "second-order", "ratios", "multiply-subtract", "cumulative"],
+      "scoring": {"correct": 1, "wrong": -1, "skip": 0}
     },
     "likelihood-list": {
-      "title": "Likelihood-list", "examSeconds": 1500, "questionSeconds": 90,
-      "practiceFamilies": ["basketball", "linear-mixtures", "fund-returns", "observed-dice", "used-cars", "student-exams"],
-      "questionCount": 15, "countEditable": true, "timingEditable": true,
-      "scoring": {"exactRanking": 1, "other": 0},
-      "modeNote": "Exact ranking +1 from user's screenshot; clocks/count editable"
+      "examSeconds": 1500, "questionSeconds": 90, "questionCount": 15,
+      "families": ["basketball", "observed-dice", "student-exams", "housing", "linear-mixtures", "fund-returns", "outliers", "score-distributions", "used-cars", "round-robin", "information-network", "ant-populations", "random-walk-particles"]
     },
     "intervals": {
-      "title": "Intervals", "examSeconds": 900, "questionSeconds": 60,
-      "practiceFamilies": ["scattered-sums", "coin-field", "dice-comparison", "order-statistics", "scaled-path", "dice-grid"],
-      "questionCount": 18, "countEditable": true, "timingEditable": true,
-      "scoring": {"algorithm": "inclusive_lower_div_upper_for_positive_bounds", "miss": 0, "skip": 0},
-      "modeNote": "Screenshot-confirmed lower / upper score; 15-minute invitation window"
+      "examSeconds": 900, "questionSeconds": 45, "questionCount": 18,
+      "families": ["scattered-sums", "coin-field", "dice-grid", "scaled-path", "dice-comparison", "two-input-table", "product-digits", "expected-value", "shapes-without-replacement"]
     },
     "orderbooks": {
-      "title": "Orderbooks", "examSeconds": 480, "questionSeconds": null,
-      "practiceFamilies": ["single-bundle", "crossed-quote", "lot-size", "bundle-single", "weighted-assembly"],
-      "questionCount": 20, "countEditable": true, "timingEditable": true,
-      "scoring": {"validProfitableFlat": 1, "wrong": 0, "skip": 0},
-      "modeNote": "20 questions / 8 minutes / one point per profitable flat trade from original in-game tutorial"
+      "examSeconds": 480, "questionSeconds": null, "questionCount": 20,
+      "families": ["crossed-quote", "lot-size", "single-bundle", "bundle-single", "weighted-assembly"]
     },
     "zap-n": {
-      "title": "Zap-N", "gameDurationMinSeconds": 120, "gameDurationMaxSeconds": 900,
       "defaultSelected": ["skyscrapers", "balloon", "code-compare"],
-      "allGames": ["skyscrapers", "balloon", "grill-master", "figure-it-out", "number-box", "code-compare", "digit", "the-switch", "shapeshift"],
-      "gameSelectionEditable": true, "perGameTimingEditable": true,
-      "modeNote": "One or more 2-15 minute games documented in invitation"
+      "games": {
+        "skyscrapers": {"seconds": 300, "rounds": 10},
+        "balloon": {"seconds": 300, "rounds": 50},
+        "grill-master": {"seconds": 120, "rounds": null},
+        "figure-it-out": {"seconds": 300, "rounds": 5},
+        "number-box": {"seconds": 300, "rounds": 10},
+        "code-compare": {"seconds": 120, "rounds": 30},
+        "digit": {"seconds": 240, "rounds": 18},
+        "the-switch": {"seconds": 120, "rounds": 35},
+        "shapeshift": {"seconds": 120, "rounds": 60}
+      }
     }
   },
   "bonus": {
-    "classic-80-in-8": {"title": "Classic 80-in-8", "examSeconds": 480, "questionCount": 80, "correct": 1, "wrong": -1, "skip": -1,
-      "families": ["addition", "subtraction", "division", "decimal-sum", "missing-factor", "remainders"]}
-  },
-  "defaults": {"difficulty": 3, "storage": "indexeddb", "theme": "system", "showTutorialOnFirstPlay": true, "practiceShowsExplanations": true, "examShowsExplanationsOnlyAtEnd": true, "seedMode": "fresh", "recentFingerprintAvoidance": 200}
+    "classic-80-in-8": {"examSeconds": 480, "questionCount": 80, "correct": 1, "wrong": -1, "skip": -1,
+      "families": ["addition", "subtraction", "products", "division", "decimal-sum", "decimal-product", "percent-of", "frac-sum", "frac-product"]}
+  }
 }

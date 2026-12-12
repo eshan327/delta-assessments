@@ -2,7 +2,7 @@ import Fraction from 'fraction.js'
 
 export type Difficulty = 1 | 2 | 3 | 4 | 5
 export type Variant = 0 | 1 | 2
-export const VERSION = 1
+export const VERSION = 2
 export const difficulties: readonly Difficulty[] = [1, 2, 3, 4, 5]
 export const variants: readonly Variant[] = [0, 1, 2]
 

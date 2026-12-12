@@ -17,17 +17,17 @@ function math(text: string, answer: Rational | number, check: () => Rational | n
 }
 
 const templates: [string, string, Template][] = [
-  ['addition', 'Signed sums', (a, b, c, _, v) => {
+  ['addition', 'Addition', (a, b, c, _, v) => {
     const sign = v === 0 ? 1 : -1, k = v === 2 ? -c : c
     return math(a + ' + (' + sign * b + ') + (' + k + ')', a + sign * b + k, () => sign * b + (a + k),
       'Group the positive and negative terms before adding.', [a + b + c, a - b + c, a + b - c, a - b - c, a + sign * b])
   }],
-  ['subtraction', 'Differences and parentheses', (a, b, c, _, v) => {
+  ['subtraction', 'Subtraction', (a, b, c, _, v) => {
     const sign = v === 0 ? 1 : -1, z = v === 2 ? -a : a
     return math(z + ' − (' + b + (sign === 1 ? ' + ' : ' − ') + c + ')', z - (b + sign * c), () => z - b - sign * c,
       'Subtracting the bracket reverses both signs inside it.', [z - b + sign * c, z + b + sign * c, z + b - sign * c, z - b])
   }],
-  ['products', 'Signed products', (a, b, c, _, v) => {
+  ['products', 'Multiplication', (a, b, c, _, v) => {
     const x = v === 0 ? a : -a, y = v === 2 ? -b : b
     return math('(' + x + ') × (' + y + ') × ' + c, x * y * c, () => x * (y * c),
       'Multiply the magnitudes and then apply the product’s sign.', [-x * y * c, x * y, x * c, y * c, x * y + c])
@@ -102,15 +102,16 @@ const templates: [string, string, Template][] = [
       'Move the variable terms to one side and the constants to the other.', [-x, x + b, F(y + c, k - m), F(y - c, k + m || 1), x * b])
   }],
   ['difference-squares', 'Difference of squares', (a, b, c, _, v) => {
-    const x = a + b + c, delta = v === 0 ? 1 : v === 1 ? b : -b
+    const x = a + b + c, delta = v === 0 ? c : v === 1 ? b : -b
     return math(x + '² − ' + (x + delta) + '²', x ** 2 - (x + delta) ** 2, () => -delta * (2 * x + delta),
       'Use (u−v)(u+v) instead of squaring both values.', [delta * (2 * x + delta), delta ** 2, -delta * x, 2 * x + delta, -delta])
   }],
   ['square-root', 'Exact roots', (a, b, c, _, v) => {
     const x = a + b + c
     const n = v === 1 ? 3 : 2
-    return math((n === 3 ? '∛' : '√') + (x ** n) + (v === 2 ? ' − ' + b : ''), x - (v === 2 ? b : 0), () => Math.round((x ** n) ** (1 / n)) - (v === 2 ? b : 0),
-      'Identify the positive integer whose power is the number under the root.', [x, x + b, x - a, x - c, x * n, -x])
+    const shift = v === 2 ? -b : b
+    return math((n === 3 ? '∛' : '√') + (x ** n) + (shift < 0 ? ' − ' : ' + ') + b, x + shift, () => Math.round((x ** n) ** (1 / n)) + shift,
+      'The root is ' + x + '. Apply the remaining change of ' + shift + '.', [x, x - shift, x - a, x - c, x * n, -x])
   }],
   ['rates', 'Rates and proportionality', (a, b, c, d, v) => {
     const total = a * b + c, minutes = b + d
@@ -140,11 +141,85 @@ const templates: [string, string, Template][] = [
 
 const values = (rng: Rng, difficulty: Difficulty) => rng.int(2, 23 + 8 * difficulty)
 
+// At six seconds per item, train a single calculation at a time.
+function sprint(id: string, rng: Rng, d: Difficulty, v: Variant): Calculation | null {
+  const whole = () => rng.int(11, d === 3 && v === 2 ? 299 : 99)
+  const factor = () => rng.int(3, 35 + 12 * d)
+  const small = () => rng.int(2, 7 + d * 2)
+  switch (id) {
+    case 'addition':
+    case 'subtraction': {
+      const a = whole(), b = whole()
+      const x = Math.max(a, b), y = Math.min(a, b), k = id === 'addition' ? y : -y
+      const tens = Math.round(k / 10) * 10
+      return math(x + (k > 0 ? ' + ' : ' − ') + y, x + k, () => x + tens + (k - tens),
+        'Split the change into tens and units. ' + x + ' + (' + tens + ') + (' + (k - tens) + ').',
+        [x + k + 10, x + k - 10, x + k + 1, x + k - 1, x + tens])
+    }
+    case 'products':
+    case 'division': {
+      const x = factor(), y = small(), product = x * y
+      const shift = id === 'division' && v === 2 ? rng.pick([10, 100]) : 1
+      if (id === 'division') return math(product / shift + ' ÷ ' + y / shift, x, () => F(product, y),
+        'Check by multiplying. ' + x + ' × ' + y + ' = ' + product + '.' + (shift === 1 ? '' : ' The same decimal shift cancels on both sides.'),
+        [x + 1, x - 1, x + 2, x - 2, x * 10])
+      return math((v === 1 ? y + ' × ' + x : x + ' × ' + y), product, () => (x - 1) * y + y,
+        'One fewer group gives ' + (x - 1) * y + '. Add one more group of ' + y + '.',
+        [product + y, product - y, product + 10, product - 10, product + x])
+    }
+    case 'frac-sum':
+    case 'frac-product': {
+      const b = rng.int(2, 8 + d * 2), a = rng.int(1, b - 1)
+      const e = id === 'frac-sum' ? b * rng.pick([1, 2, 3]) : rng.int(2, 8 + 2 * d)
+      const c = rng.int(1, e - 1)
+      const x = F(a, b), y = F(c, e)
+      const divide = id === 'frac-product' && v === 2, subtract = id === 'frac-sum' && v === 1
+      const op = id === 'frac-sum' ? (subtract ? ' − ' : ' + ') : (divide ? ' ÷ ' : ' × ')
+      const answer = id === 'frac-sum' ? (subtract ? x.sub(y) : x.add(y)) : (divide ? x.div(y) : x.mul(y))
+      const numerator = id === 'frac-sum' ? a * (e / b) + (subtract ? -c : c) : a * (divide ? e : c)
+      const denominator = id === 'frac-sum' ? e : b * (divide ? c : e)
+      return math(a + '/' + b + op + c + '/' + e, answer, () => F(numerator, denominator),
+        (id === 'frac-sum' ? 'Use a common denominator of ' + e : divide ? 'Multiply by the reciprocal' : 'Multiply across') +
+          ' to get ' + numerator + '/' + denominator + '.',
+        [F(numerator - 1, denominator), F(numerator + 1, denominator), F(a + c, b + e), F(a * c, b * e), F(c, b), F(a, e)])
+    }
+    case 'decimal-sum': {
+      const x = rng.int(11, 299), y = rng.int(11, 99) * (v === 1 ? -1 : 1), scale = v === 0 ? 10 : 100
+      return math(x / scale + (y < 0 ? ' − ' : ' + ') + Math.abs(y) / 100, F(x, scale).add(F(y, 100)), () => F(x * (100 / scale) + y, 100),
+        'Work in hundredths. Combine ' + x * (100 / scale) + ' and ' + y + ', then divide by 100.',
+        [F(x, scale).add(F(y, 10)), F(x, scale).sub(F(y, 100)), F(x + y, 10), F(x, scale).add(F(y + 10, 100))])
+    }
+    case 'decimal-product': {
+      const x = factor(), y = small(), scale = 10 ** (v + 1)
+      return math(x / 10 + ' × ' + y / (scale / 10), F(x, 10).mul(F(y, scale / 10)), () => F(x * y, scale),
+        'Multiply ' + x + ' by ' + y + ', then divide by ' + scale + '.',
+        [F(x * y, scale * 10), F(x * y, scale / 10), F(x * y + y, scale), F(x * y - y, scale)])
+    }
+    case 'percent-of': {
+      const p = rng.pick([5, 10, 15, 20, 25, 30, 40, 50, 60, 75]), n = rng.int(2, 45 + 10 * d)
+      const total = n * rng.pick([10, 20])
+      const answer = F(total * p, 100)
+      return math(p + '% of ' + total, answer, () => F(p, 100).mul(total),
+        'Multiply ' + total + ' by ' + rational(F(p, 100)) + '.',
+        [answer.add(n), answer.sub(n), answer.mul(2), F(total).sub(answer), answer.div(10)])
+    }
+    default: return null
+  }
+}
+
 export const classic = templates.map(([id, label, solve]) => family(id, label, (rng, d, v) => {
-  const q = solve(values(rng, d), values(rng, d), values(rng, d), values(rng, d), v)
+  const quick = d <= 3 ? sprint(id, rng, d, v) : null
+  const q = quick ?? solve(values(rng, d), values(rng, d), values(rng, d), values(rng, d), v)
+  const decimal = quick && (id.startsWith('decimal-') || id === 'percent-of')
+  const format = decimal ? (x: Rational) => x.valueOf().toString() : rational
+  const unit = id.startsWith('decimal-') ? F(1, 10) : id.startsWith('frac-') ? F(1, q.answer.d) : F(1)
+  const wrong = [...q.wrong, q.answer.add(unit), q.answer.sub(unit), q.answer.add(unit.mul(2)), q.answer.sub(unit.mul(2)), q.answer.add(unit.mul(3))]
+    .filter(x => q.answer.compare(0) < 0 || x.compare(0) >= 0)
+  const unique = new Map(rng.shuffle(wrong).map(x => [format(x), x]))
+  unique.delete(format(q.answer))
   return choice(rng, {
     prompt: q.text,
     semantic: q.text.replace(/\s/g, ''),
-    explanation: [q.explain, 'The answer is ' + rational(q.answer) + '.'],
-  }, q.answer, [...q.wrong, q.answer.neg(), q.answer.add(1), q.answer.sub(1)], q.check)
+    explanation: [q.explain, 'The answer is ' + format(q.answer) + '.'],
+  }, q.answer, [...unique.values()].slice(0, 3), q.check, format)
 }))

@@ -5,14 +5,14 @@ import { F, Rng, VERSION } from '../engine/core.ts'
 import { bruteForceTrade, profitableCircuits } from '../engine/orderbooks.ts'
 import { grade, intervalScore, parseNumeric, tradeTotals, validBounds } from '../engine/questions.ts'
 import type { Card, Question } from '../engine/questions.ts'
-import { attemptSchema, begin, decodeChallenge, defaults, defaultStage, freshChallenge, plannedQuestions, reduceAttempt, shareQuery } from '../engine/session.ts'
+import { attemptSchema, begin, decodeChallenge, defaultStage, freshChallenge, plannedQuestions, reduceAttempt, shareQuery } from '../engine/session.ts'
 import type { Challenge, Game } from '../engine/session.ts'
 import { compatible, digitAnswer, initialTiles, makeRound, moveBlock, operate, playZap, solveBox, startZap, tickZap, towerPath } from '../engine/zap.ts'
 import type { ZapConfig } from '../engine/zap.ts'
 
 const seed = 'test-seed'
 const challenge = (game: Game, mode: Challenge['mode'] = 'timed'): Challenge => {
-  const stage = defaultStage(game, mode, defaults)
+  const stage = defaultStage(game, mode)
   return { version: VERSION, seed, mode, title: 'Fixture', stages: [stage.kind === 'quant' ? { ...stage, count: 2, seconds: 20, itemSeconds: 5 } : stage] }
 }
 const points = { correct: 1, wrong: -1, skip: 0 }
@@ -100,7 +100,7 @@ describe('answer grading', () => {
   })
 
   it('scores wrong and skipped answers according to the selected game preset', () => {
-    const classic = defaultStage('classic-80-in-8', 'timed', defaults)
+    const classic = defaultStage('classic-80-in-8', 'timed')
     if (classic.kind !== 'quant') throw new Error('Expected a quantitative preset')
     expect([classic.count, classic.seconds]).toEqual([80, 480])
     const q = planQuestions('classic-80-in-8', seed, 3, 1, [], false)[0]
@@ -116,17 +116,17 @@ describe('run and clock state', () => {
     for (const [game, firstFamily] of [
       ['likelihood-list', 'basketball'], ['intervals', 'scattered-sums'], ['orderbooks', 'single-bundle'],
     ] as const) {
-      const practice = defaultStage(game, 'practice', defaults)
-      const timed = defaultStage(game, 'timed', defaults)
+      const practice = defaultStage(game, 'practice')
+      const timed = defaultStage(game, 'timed')
       expect(practice).toMatchObject({ difficulty: 2, seconds: 0, families: expect.arrayContaining([firstFamily]) })
-      expect(timed).toMatchObject({ difficulty: 3, families: [] })
+      expect(timed).toMatchObject({ difficulty: 3, families: expect.arrayContaining([firstFamily]) })
       expect(plannedQuestions({ ...challenge(game, 'practice'), stages: [practice] }, 0)).toHaveLength(10)
     }
-    const practice = defaultStage('shapeshift', 'practice', defaults)
-    const timed = defaultStage('shapeshift', 'timed', defaults)
+    const practice = defaultStage('shapeshift', 'practice')
+    const timed = defaultStage('shapeshift', 'timed')
     expect(practice).toMatchObject({ difficulty: 2, rounds: 12 })
-    expect(timed).toMatchObject({ difficulty: 3, rounds: 100 })
-    const classic = defaultStage('classic-80-in-8', 'timed', defaults)
+    expect(timed).toMatchObject({ difficulty: 3, rounds: 60 })
+    const classic = defaultStage('classic-80-in-8', 'timed')
     expect(classic).toMatchObject({ count: 80, seconds: 480 })
     expect(plannedQuestions({ ...challenge('classic-80-in-8'), stages: [classic] }, 0)).toHaveLength(80)
   })
@@ -197,5 +197,49 @@ describe('cognitive rules', () => {
     expect(initialTiles([3, 3, 8, 8]).map(t => t.id)).toEqual([1, 2, 4, 8])
     expect(digitAnswer({ game: 'digit', digits: '20013', rule: 'ascending', exposure: 1, limit: 1 })).toBe('00123')
     expect(digitAnswer({ game: 'digit', digits: '2300', rule: 'reverse', exposure: 1, limit: 1 })).toBe('0032')
+  })
+})
+
+
+describe('timed assessments', () => {
+  it('grades all missed deadlines at the correct boundaries and discards late input', () => {
+    const stage = defaultStage('intervals', 'timed')
+    let a = begin({ ...challenge('intervals'), stages: [stage] }, 'resume', 0)
+    const q = plannedQuestions(a, 0)[0]
+    if (q.kind !== 'interval') throw new Error('Expected interval')
+    const n = F(q.truth).valueOf()
+    const draft = { kind: 'interval', lower: String(Math.floor(n)), upper: String(Math.ceil(n)) } as const
+    a = reduceAttempt(a, { type: 'draft', draft }, 1000)
+    a = reduceAttempt(a, { type: 'submit' }, 200_000)
+    expect(a.answers.map(answer => answer.elapsed)).toEqual([45_000, 90_000, 135_000, 180_000])
+    expect(a.answers.map(answer => answer.state)).toEqual(['correct', 'skipped', 'skipped', 'skipped'])
+    expect(a).toMatchObject({ index: 4, itemAt: 180_000, draft: { lower: '', upper: '' } })
+    a = reduceAttempt(a, { type: 'tick' }, 950_000)
+    expect(a.results[0]).toMatchObject({ elapsed: 810_000 })
+    expect(a.answers).toHaveLength(18)
+  })
+
+  it('uses the current NumberLogic selection when revisiting a question at expiry', () => {
+    const stage = defaultStage('numberlogic', 'timed')
+    let a = begin({ ...challenge('numberlogic'), stages: [stage] }, 'back', 0)
+    const [first, second] = plannedQuestions(a, 0)
+    if (first.kind !== 'choice' || second.kind !== 'choice') throw new Error('Expected choices')
+    a = reduceAttempt(a, { type: 'skip' }, 100)
+    a = reduceAttempt(a, { type: 'draft', draft: { kind: 'choice', value: second.truth } }, 200)
+    a = reduceAttempt(a, { type: 'back' }, 300)
+    a = reduceAttempt(a, { type: 'draft', draft: { kind: 'choice', value: first.truth } }, 400)
+    a = reduceAttempt(attemptSchema.parse(a), { type: 'tick' }, 1500_000)
+    expect(a.answers).toHaveLength(26)
+    expect(a.answers.map(a => a.points)).toEqual([1, 1, ...Array(24).fill(0)])
+  })
+
+  it('does not credit a selected but unsubmitted Beat answer', () => {
+    let a = begin({ ...challenge('beat-the-odds'), stages: [defaultStage('beat-the-odds', 'timed')] }, 'beat', 0)
+    const q = plannedQuestions(a, 0)[0]
+    if (q.kind !== 'choice') throw new Error('Expected choices')
+    a = reduceAttempt(a, { type: 'draft', draft: { kind: 'choice', value: q.truth } }, 1000)
+    a = reduceAttempt(a, { type: 'tick' }, 90_000)
+    expect(a.answers[0]).toMatchObject({ state: 'skipped', points: 0 })
+    expect(a.index).toBe(1)
   })
 })

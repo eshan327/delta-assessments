@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { F, VERSION } from '../../engine/core.ts'
-import { configFor, defaults, defaultStage, plannedQuestions, shareQuery } from '../../engine/session.ts'
+import { configFor, defaultStage, plannedQuestions, shareQuery } from '../../engine/session.ts'
 import type { Challenge, Game, Stage } from '../../engine/session.ts'
-import { digitAnswer, makeRound, solveBox, zapIds, zapName } from '../../engine/zap.ts'
+import { attributes, digitAnswer, makeRound, solveBox, zapIds, zapName } from '../../engine/zap.ts'
 import type { ZapStage } from '../../engine/session.ts'
 import type { Question } from '../../engine/questions.ts'
 
@@ -11,7 +11,7 @@ const create = (stages: Stage[], seed: string, mode: Challenge['mode'] = 'timed'
   ({ seed, title, mode, stages, version: VERSION })
 
 function quant(game: Game, count: number, seconds = 80, itemSeconds = 0) {
-  const stage = defaultStage(game, 'timed', defaults)
+  const stage = defaultStage(game, 'timed')
   if (stage.kind !== 'quant') throw new Error('Expected quantitative stage')
   return { ...stage, count, seconds, itemSeconds }
 }
@@ -71,7 +71,7 @@ async function playArcade(page: Page, c: Challenge, index: number) {
       break
     }
     case 'figure-it-out':
-      for (const [i, value] of round.target.entries()) await page.getByRole('combobox').nth(i).selectOption(String(value))
+      for (const [i, value] of round.target.entries()) await page.getByRole('group', { name: attributes[i].name }).getByRole('button', { name: attributes[i].values[value] }).click()
       await page.getByRole('button', { name: 'Submit guess' }).click()
       break
     case 'number-box': {
@@ -91,7 +91,10 @@ async function playArcade(page: Page, c: Challenge, index: number) {
       await page.keyboard.press(String(round.answer + 1))
       break
     case 'digit':
-      await expect(page.getByLabel('Digits to remember')).toHaveText(round.digits)
+      await page.clock.runFor(800)
+      await expect(page.getByLabel('Digits to remember')).toHaveText(round.digits[0])
+      await page.clock.runFor(800)
+      await expect(page.getByLabel('Digits to remember')).toHaveText(round.digits[1])
       await page.clock.fastForward(round.exposure + 30)
       await expect(page.getByLabel('Digits to remember')).toHaveCount(0)
       await page.getByRole('textbox', { name: 'Recalled sequence' }).fill(digitAnswer(round))
@@ -270,7 +273,7 @@ test('Orderbooks solves a trade, resets positions, and completes 20 boards in ei
 for (const game of zapIds) test(zapName[game] + ' plays to a real result', async ({ page }, info) => {
   await page.clock.install()
   const c = create([arcade(game, game === 'grill-master' ? 7 : 120)], 'arcade-' + game, 'timed', zapName[game])
-  await start(page, c, game === 'grill-master')
+  await start(page, c, game === 'grill-master' || game === 'digit')
   await expect(page.getByRole('region', { name: 'Game board' })).toBeVisible()
   if (game === 'skyscrapers' || game === 'balloon' || game === 'number-box') await page.screenshot({ path: info.outputPath(game + '.png') })
   await playArcade(page, c, 0)
@@ -356,4 +359,40 @@ test.describe('mobile and reduced motion', () => {
     await page.getByRole('button', { name: 'Next', exact: true }).tap()
     await result(page)
   })
+})
+
+test('library launches one preset, persists the theme and lets NumberLogic answers be revised', async ({ page }) => {
+  await page.goto('./')
+  await page.getByRole('button', { name: 'Use light theme' }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Use dark theme' })).toBeVisible()
+  await page.getByRole('link', { name: 'NumberLogic' }).click()
+  await expect(page.getByRole('button', { name: /Practice|Custom/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Start timed' }).click()
+  await expect(page.getByText('1 of 26', { exact: true })).toBeVisible()
+  await page.keyboard.press('1')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('2 of 26', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.locator('.choice').first()).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('2')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.locator('.choice').nth(1)).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('timed controls stay in reach at laptop and narrow phone sizes', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await start(page, create([{ ...quant('likelihood-list', 1), families: ['observed-dice'] }], 'sizing'))
+  await expect(page.getByRole('button', { name: 'Submit' })).toBeInViewport({ ratio: 1 })
+  await start(page, create([{ ...quant('classic-80-in-8', 2), families: ['addition', 'frac-sum'] }], 'fractions'))
+  const before = await page.locator('.choice').first().boundingBox()
+  await page.getByRole('button', { name: 'Skip' }).click()
+  const after = await page.locator('.choice').first().boundingBox()
+  expect(after?.y).toBe(before?.y)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await start(page, create([arcade('number-box')], 'box'))
+  expect(await page.locator('.number-tile').evaluateAll(tiles => new Set(tiles.map(t => t.getBoundingClientRect().top)).size)).toBe(1)
+  await start(page, create([quant('orderbooks', 1)], 'smallest'))
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })

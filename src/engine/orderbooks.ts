@@ -85,34 +85,50 @@ const permutations = (remaining: number[]): number[][] => remaining.length === 0
 const goodsPermutations = permutations(range(4))
 
 export const orderbooks = patterns.map(([id, label, shapes, vector]) => family(id, label, (rng, d, v) => {
+  const standard = d <= 3
+  let lots = shapes, balance = vector
+  if (standard && id === 'lot-size') {
+    const size = rng.int(2, d + 1)
+    lots = ['1000', size + '000']
+    balance = [size, -1]
+  }
+  if (standard && id === 'weighted-assembly') {
+    const a = rng.int(2, Math.min(3, d + 1)), b = rng.int(1, Math.min(a, d + 2 - a))
+    lots = ['1000', '0100', '' + a + b + '00']
+    balance = [a, b, -1]
+  }
   const permutation = rng.shuffle(range(4))
-  const unit = range(4).map(() => rng.int(35, 125 + d * 15))
-  const boost = rng.int(0, shapes.length - 1)
-  const lot = v === 2 ? 2 : 1
-  const goods = shapes.map((shape, i) => permutation.map(j => Number(shape[j]) * (i === boost ? lot : 1)) as Card['goods'])
-  const planted = vector.map((n, i) => (v === 1 ? -n : n) * (i === boost ? 1 : lot))
+  const unit = range(4).map(() => standard ? rng.int(5, 12 + d * 2) : rng.int(35, 125 + d * 15))
+  const boost = rng.int(0, lots.length - 1)
+  const lot = v === 2 && !standard ? 2 : 1
+  const reverse = v === 1 || (standard && v === 2 && rng.next() < 0.5)
+  const goods = lots.map((shape, i) => permutation.map(j => Number(shape[j]) * (i === boost ? lot : 1)) as Card['goods'])
+  const planted = balance.map((n, i) => (reverse ? -n : n) * (i === boost ? 1 : lot))
   const divisor = planted.reduce(gcd, 0)
   const trade = planted.map(n => n / divisor)
   const cashValue = (g: Card['goods']) => sum(g.map((n, i) => n * unit[i]))
-  const spreads = goods.map(() => rng.int(1, 7 + d))
+  const spreads = goods.map(() => rng.int(1, standard ? 2 : 7 + d))
   const cards = goods.map((g, i) => ({ goods: g, bid: cashValue(g) - spreads[i], ask: cashValue(g) + spreads[i] }))
   const target = rng.pick(range(cards.length).filter(i => trade[i] < 0))
   const cost = sum(trade.map((n, i) => Math.abs(n) * spreads[i]))
-  const shift = Math.floor(cost / Math.abs(trade[target])) + rng.int(1, 7 + d * 2)
+  const shift = Math.floor(cost / Math.abs(trade[target])) + (standard ? rng.int(1, 5 - d) : rng.int(1, 7 + d * 2))
   cards[target].bid += shift
   cards[target].ask += shift
-  const extras = Math.min(8 - cards.length, rng.int(d >= 4 ? 1 : 0, 2 + Math.floor(d / 2)))
+  const extras = standard ? Math.max(3 - cards.length, Math.min(6 - cards.length, rng.int(0, d))) :
+    Math.min(8 - cards.length, rng.int(1, 2 + Math.floor(d / 2)))
   for (let i = 0; i < extras; i++) {
     const goods = [0, 0, 0, 0] as Card['goods']
-    for (let j = 0; j < rng.int(1, 3 + Number(d >= 3)); j++) goods[rng.int(0, 3)]++
-    const mid = cashValue(goods), wide = shift + rng.int(10, 24 + d * 3)
+    const size = rng.int(1, standard ? Math.min(3, d + 1) : 4)
+    for (let j = 0; j < size; j++) goods[rng.int(0, 3)]++
+    const mid = cashValue(goods), wide = standard ? rng.int(1, 3) : shift + rng.int(10, 24 + d * 3)
     cards.push({ goods, bid: Math.max(1, mid - wide), ask: mid + wide })
   }
-  const indices = rng.shuffle(range(8))
-  const board = range(8).map(i => cards[indices[i]] ?? null)
+  const indices = rng.shuffle(range(cards.length))
+  const board = indices.map(i => cards[i])
   const answer = indices.map(i => trade[i] ?? 0)
   const totals = tradeTotals(board, answer)
   if (!totals.valid) return null
+  const paid = sum(answer.map((n, i) => n > 0 ? n * board[i].ask : 0))
   const canonical = goodsPermutations.map(p => cards.map(card => [
     ...p.map(j => card.goods[j]), card.bid, card.ask,
   ].join(',')).sort().join(';')).sort()[0]
@@ -120,10 +136,10 @@ export const orderbooks = patterns.map(([id, label, shapes, vector]) => family(i
     kind: 'book', cards: board, truth: answer, check: () => profitableCircuits(board), semantic: canonical,
     prompt: 'Find a profitable set of trades that leaves zero inventory.',
     explanation: [
-      ...answer.flatMap((n, i) => n === 0 ? [] : [(n > 0 ? 'Buy ' : 'Sell ') + Math.abs(n) + ' × ' +
-        board[i]!.goods.flatMap((qty, j) => qty > 0 ? [qty + ' ' + goodsNames[j]] : []).join(' + ') +
-        ' at $' + (n > 0 ? board[i]!.ask : board[i]!.bid) + ' per lot.']),
-      'The four inventory balances are zero and the cash profit is $' + totals.profit + '.',
+      ...answer.flatMap((n, i) => n === 0 ? [] : [(n > 0 ? 'Buy ' : 'Sell ') + Math.abs(n) + ' × lot ' + (i + 1) + ' (' +
+        board[i].goods.flatMap((qty, j) => qty > 0 ? [qty + ' ' + goodsNames[j] + (qty === 1 ? '' : 's')] : []).join(' + ') +
+        ') at $' + (n > 0 ? board[i].ask : board[i].bid) + ' per lot.']),
+      'The quantities cancel. Sales of $' + (paid + totals.profit) + ' minus purchases of $' + paid + ' leave $' + totals.profit + ' profit.',
     ],
   }
 }))

@@ -8,16 +8,16 @@ export const gameInfo: Record<Game, GameInfo> = {
     title: 'Beat The Odds',
     objective: 'Solve probability and expected-value questions.',
     rules: [
-      'Choose one answer and select Submit. Fractions are exact. Round dollar answers to the nearest cent.',
-      'Select Skip to move on. An unsubmitted answer is skipped when time expires.',
+      'Pick the closest answer. Click a choice or press 1–5, then press Enter to submit.',
+      'Skip if unsure. Timeouts count as skips, even if you selected an answer. You can’t go back.',
     ],
   },
   numberlogic: {
     title: 'NumberLogic',
-    objective: 'Find the missing term or table value.',
+    objective: 'Find the next term in each sequence.',
     rules: [
-      'Choose an answer and select Submit. Use Custom to switch to typed answers.',
-      'Select Skip to move on. The clock applies to the whole section.',
+      'Select an answer or press 1–5. Submit with Enter, or skip if unsure.',
+      'Back saves your choice and returns to the previous question. The last question ends the section. When time runs out, your current choice counts.',
     ],
   },
   'likelihood-list': {
@@ -54,7 +54,7 @@ export const gameInfo: Record<Game, GameInfo> = {
     title: 'Classic 80-in-8',
     objective: 'Solve the arithmetic.',
     rules: [
-      'Choose an answer and select Submit, or select Skip.',
+      'Click a choice or press 1–4 and then Enter to submit. Select Skip to move on.',
       'One clock covers the whole section. Unanswered questions count as skips.',
     ],
   },
@@ -116,7 +116,7 @@ export const gameInfo: Record<Game, GameInfo> = {
     title: zapName.digit,
     objective: 'Recall the digits after they disappear.',
     rules: [
-      'Read the requested order. The answer may be forward, reversed, or sorted.',
+      'Watch one digit at a time. Recall them in the order shown, in reverse, or from lowest to highest as instructed.',
       'Enter every digit, including leading zeros and repeats, then submit.',
     ],
     scoring: 'Results show exact recalls, response time, and the longest correct sequence.',
@@ -125,8 +125,8 @@ export const gameInfo: Record<Game, GameInfo> = {
     title: zapName['the-switch'],
     objective: 'Answer the highlighted rule.',
     rules: [
-      'For the sum, choose Even or Odd. For the arrows, choose Same or Different.',
-      'Use the buttons or press Left for Even or Same and Right for Odd or Different.',
+      'Is the sum odd? Or are the two rows of arrows identical? Ignore the unhighlighted question.',
+      'Press Left for No or Right for Yes, or select a button.',
     ],
     scoring: 'Accuracy and response time are reported separately for switch and repeat trials.',
   },
@@ -135,7 +135,7 @@ export const gameInfo: Record<Game, GameInfo> = {
     objective: 'Respond when a shape appears.',
     rules: [
       'Press Left for a square and Right for a circle, or tap the matching button.',
-      'Wait for the shape before responding.',
+      'Ignore which side it appears on. Wait for the shape before responding.',
     ],
     scoring: 'Results show correct responses, errors, misses, and median correct reaction time.',
   },

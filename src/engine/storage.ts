@@ -1,3 +1,4 @@
+import { VERSION } from './core.ts'
 import Dexie from 'dexie'
 import type { Table } from 'dexie'
 import { create } from 'zustand'
@@ -48,14 +49,15 @@ export function openData() {
   opening ??= (async () => {
     try {
       const [rows, profile] = await Promise.all([db.attempts.toArray(), db.profile.get('settings')])
-      const attempts = rows.flatMap(row => {
+      const current = rows.filter(row => row.version === VERSION)
+      const attempts = current.flatMap(row => {
         const result = attemptSchema.safeParse(row)
         return result.success ? [result.data] : []
       })
       const parsed = settingsSchema.safeParse(profile?.settings)
       useData.setState({
         attempts: sortAttempts(attempts), settings: parsed.success ? parsed.data : defaults,
-        warning: attempts.length < rows.length || (profile && !parsed.success) ? 'Some saved data could not be read. Valid attempts are still available.' : '',
+        warning: attempts.length < current.length || (profile && !parsed.success) ? 'Some saved data could not be read. Valid attempts are still available.' : '',
       })
     } catch {
       useMemory()
@@ -90,4 +92,10 @@ export function saveAttempt(attempt: Attempt) {
       }
     })
   })
+}
+
+export function setTheme(theme: 'dark' | 'light') {
+  const settings = { ...useData.getState().settings, theme }
+  useData.setState({ settings })
+  return persist(() => db.profile.put({ id: 'settings', settings }))
 }

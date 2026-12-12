@@ -3,7 +3,7 @@ import { catalog } from '../engine/catalog.ts'
 import { difficulties, variants, VERSION } from '../engine/core.ts'
 import { bruteForceTrade } from '../engine/orderbooks.ts'
 import { generateQuestion, same, tradeTotals } from '../engine/questions.ts'
-import { decodeChallenge, defaults, defaultStage, freshChallenge, plannedQuestions, quantIds, shareQuery } from '../engine/session.ts'
+import { decodeChallenge, defaultStage, freshChallenge, plannedQuestions, quantIds, shareQuery } from '../engine/session.ts'
 import type { Challenge } from '../engine/session.ts'
 import { compatible, digitAnswer, makeRound, moveBlock, solveBox, zapIds } from '../engine/zap.ts'
 import type { Round } from '../engine/zap.ts'
@@ -79,7 +79,7 @@ function verifyRound(round: Round, duration: number) {
     case 'number-box': assert(solveBox(round.values, round.target)?.length === 3, 'No valid four-number solution'); break
     case 'code-compare': assert(new Set(round.options).size === 4 && round.options[round.answer] === round.reference, 'Invalid exact-match choices'); break
     case 'digit': assert(digitAnswer(round).length === round.digits.length, 'Changed recall span'); break
-    case 'the-switch': assert(round.answer === (round.rule === 'sum' ? (round.a + round.b) % 2 : Number(round.arrows[0] !== round.arrows[1])), 'Wrong active-rule answer'); break
+    case 'the-switch': assert(round.answer === (round.rule === 'sum' ? (round.a + round.b) % 2 : Number(round.arrows[0] === round.arrows[1])), 'Wrong active-rule answer'); break
     case 'shapeshift': assert(round.answer === Number(round.shape === 'circle') && round.limit > 0, 'Wrong reaction mapping'); break
   }
 }
@@ -112,7 +112,7 @@ for (const game of zapIds) {
 }
 
 for (const game of quantIds) try {
-  const stages = [defaultStage(game, 'timed', defaults)]
+  const stages = [defaultStage(game, 'timed')]
   const initial: Challenge = { version: VERSION, seed: 'preset-quality-one', title: game, mode: 'timed', stages }
   const signatures = (c: Challenge) => plannedQuestions(c, 0).map(q => q.signature)
   const first = signatures(initial)

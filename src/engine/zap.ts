@@ -18,7 +18,7 @@ export type Round =
   | { game: 'code-compare'; reference: string; options: string[]; answer: number; limit: number }
   | { game: 'digit'; digits: string; rule: 'forward' | 'reverse' | 'ascending'; exposure: number; limit: number }
   | { game: 'the-switch'; a: number; b: number; arrows: string[]; rule: 'sum' | 'arrows'; answer: number; limit: number; switched: boolean }
-  | { game: 'shapeshift'; shape: 'circle' | 'square'; delay: number; limit: number; answer: number }
+  | { game: 'shapeshift'; shape: 'circle' | 'square'; side: 'left' | 'right'; delay: number; limit: number; answer: number }
 
 export const zapName: Record<ZapGame, string> = {
   skyscrapers: 'Skyscrapers', balloon: 'Balloon', 'grill-master': 'Grill Master', 'figure-it-out': 'Figure It Out',
@@ -77,7 +77,7 @@ export function combineTiles(tiles: Tile[], a: number, b: number, op: Op): Tile[
 }
 
 type BoxStep = { a: number; b: number; op: Op }
-export function solveBox(values: number[], target: string) {
+export function solveBox(values: number[], target: string, simple = false) {
   const seen = new Set<string>()
   function find(tiles: Tile[]): BoxStep[] | null {
     if (tiles.length === 1) return tiles[0].value === target ? [] : null
@@ -86,6 +86,7 @@ export function solveBox(values: number[], target: string) {
     seen.add(key)
     for (let a = 0; a < tiles.length; a++) for (let b = a + 1; b < tiles.length; b++) {
       for (const op of operators) {
+        if (simple && (op === '×' || op === '÷')) continue
         const pairs = op === '+' || op === '×' ? [[a, b]] : [[a, b], [b, a]]
         for (const [i, j] of pairs) {
           const move = { a: tiles[i].id, b: tiles[j].id, op }
@@ -124,37 +125,60 @@ function switchRule(seed: string, index: number) {
   return new Rng(seed + '/switch-rule/' + index).pick(['sum', 'arrows'] as const)
 }
 
-export function makeRound(game: ZapGame, seed: string, index: number, d: Difficulty, duration: number, span = 0): Round {
+const recallRules = ['forward', 'reverse', 'ascending'] as const
+function recallRule(index: number, roundLimit: number | null) {
+  // Always keep both trials in a pair under the same rule.
+  const block = Math.min(6, 2 * Math.ceil((roundLimit ?? 18) / 6))
+  return recallRules[Math.floor(index / block) % recallRules.length]
+}
+
+const digitLead = 600
+export function visibleDigit(round: Extract<Round, { game: 'digit' }>, age: number) {
+  if (age < digitLead || age >= round.exposure) return ''
+  const beat = (round.exposure - digitLead) / round.digits.length
+  const time = age - digitLead
+  // Blank the display briefly between beats, even for repeated digits.
+  return time % beat < beat - 120 ? round.digits[Math.floor(time / beat)] : ''
+}
+
+export function makeRound(game: ZapGame, seed: string, index: number, d: Difficulty, duration: number, span = 0, roundLimit: number | null = null): Round {
   const rng = new Rng(seed + '/' + game + '/' + index)
   switch (game) {
     case 'skyscrapers': {
+      // Grade the board by its shortest path, since random shuffles can cancel.
+      const moves = Math.max(1, d - 1) + Math.min(d, Math.floor(index / 3))
+      const blocks = Math.min(6, 3 + Math.floor(moves / 2))
+      const count = 3
       for (let retry = 0; retry < 120; retry++) {
-        const count = d <= 2 ? 3 : 4, blocks = 3 + Math.min(4, d), colors = 2 + Math.min(3, d)
         const goal: Towers = range(count).map(() => [])
-        for (let i = 0; i < blocks; i++) goal[rng.int(0, count - 1)].push(i % colors)
+        for (let i = 0; i < blocks; i++) goal[rng.int(0, count - 1)].push(i % 5)
         let board = goal
-        for (let i = 0; i < 3 + d * 2; i++) {
-          const from = rng.pick(range(count).filter(j => board[j].length > 0))
+        let lastTo = -1
+        for (let i = 0; i < moves + 1; i++) {
+          const sources = range(count).filter(j => board[j].length > 0 && j !== lastTo)
+          const from = sources.length ? rng.pick(sources) : lastTo
           const to = rng.pick(range(count).filter(j => j !== from))
           board = moveBlock(board, [from, to])!
+          lastTo = to
         }
         const optimal = towerPath(board, goal)
-        if (optimal && optimal.length >= Math.min(3, d)) return { game, board, goal, optimal }
+        if (optimal && optimal.length >= moves) return { game, board, goal, optimal }
       }
       throw new Error('Unable to generate a reachable tower puzzle.')
     }
     case 'balloon': {
-      const minimum = rng.int(2, 4), maximum = rng.int(8 + d * 2, 13 + d * 3)
+      const minimum = d <= 2 ? 3 : 2, maximum = 10 + 2 * d
       const burst = rng.int(minimum, maximum)
-      return { game, burst, minimum, maximum, reward: rng.int(2, 4 + d), penalty: index % 2 === 0 ? 0 : rng.int(3, 6 + d * 2) }
+      const highStakes = index >= Math.ceil((roundLimit ?? 50) * 0.6)
+      return { game, burst, minimum, maximum, reward: highStakes ? 4 : 2, penalty: highStakes ? 2 : 0 }
     }
     case 'grill-master': {
-      const lanes = d === 1 ? 1 : d <= 3 ? 3 : 4
+      const lanes = Math.min(d, 4)
       const items: CookItem[] = []
       for (let lane = 0; lane < lanes; lane++) {
-        let spawn = lane * 700
+        let spawn = lane * (d <= 3 ? 6000 : 1000)
         while (spawn + 2900 < duration) {
-          const ready = spawn + rng.int(1300, 2500 + d * 180), burnt = ready + rng.int(800 - d * 80, 1300 - d * 90)
+          const ready = spawn + rng.int(1500, 2500 + d * 180), burnt = ready + rng.int(1500 - d * 200, 1900 - d * 200)
           if (burnt >= duration) break
           const leave = Math.min(duration, burnt + 900)
           items.push({ lane, spawn, ready, burnt, leave })
@@ -164,18 +188,21 @@ export function makeRound(game: ZapGame, seed: string, index: number, d: Difficu
       return { game, items: items.sort((a, b) => a.spawn - b.spawn) }
     }
     case 'figure-it-out': {
-      const domains = range(Math.min(6, 2 + d)).map((_, i) => i === 0 || i === 1 ? Math.min(4, 2 + d) : d < 4 ? 3 : 4)
+      const count = Math.min(6, Math.max(2, d) + Number(index >= 2))
+      const domains = range(count).map((_, i) => d > 3 ? 4 : d === 1 ? 2 : i < 2 || index >= 4 ? 3 : 2)
       return { game, domains, target: domains.map(n => rng.int(0, n - 1)) }
     }
     case 'number-box': {
       for (let retry = 0; retry < 120; retry++) {
-        const values = range(4).map(() => rng.int(1, 6 + d * 3))
-        const ops = range(3).map(() => rng.pick(operators.slice(0, d <= 2 ? 3 : 4)))
+        const values = range(4).map(() => rng.int(1, [6, 9, 10, 18, 21][d - 1]))
+        const warmup = d === 1 || (d <= 3 && index < 2)
+        const ops = range(3).map(() => rng.pick(operators.slice(0, warmup ? 2 : d === 2 ? 3 : 4)))
         const left = operate(String(values[0]), String(values[1]), ops[0])
         const right = operate(String(values[2]), String(values[3]), ops[1])
         if (!left || !right) continue
+        if (d <= 3 && [left, right].some(n => n.includes('/') || Number(n) <= 0 || Number(n) > 50)) continue
         const target = operate(left, right, ops[2])
-        if (!target || target.includes('/') || Number(target) <= 4 || Number(target) > 250 || values.map(String).includes(target)) continue
+        if (!target || target.includes('/') || Number(target) <= 4 || Number(target) > (d <= 3 ? 20 * d : 250) || values.map(String).includes(target)) continue
         if (values.some((x, i) => values.some((y, j) => i !== j && operators.some(op => operate(String(x), String(y), op) === target)))) continue
         return { game, values: rng.shuffle(values), target }
       }
@@ -183,7 +210,7 @@ export function makeRound(game: ZapGame, seed: string, index: number, d: Difficu
     }
     case 'code-compare': {
       const alphabet = [...'ACDEFGHKMNPRTUVWXY346789']
-      const size = 7 + Math.min(3, Math.floor((d - 1) / 1.3))
+      const size = [6, 7, 7, 9, 10][d - 1]
       const code = range(size).map(() => rng.pick(alphabet))
       const reference = code.join('')
       const distractors = new Set<string>()
@@ -195,26 +222,29 @@ export function makeRound(game: ZapGame, seed: string, index: number, d: Difficu
         distractors.add(changed.join(''))
       }
       const options = rng.shuffle([reference, ...distractors])
-      return { game, reference, options, answer: options.indexOf(reference), limit: Math.max(1600 - d * 100, 5200 - d * 450 - index * 95) }
+      const progress = Math.min(1, index / 29)
+      const limit = [6000, 5500, 5000, 4000, 3200][d - 1] - Math.round(2000 * progress)
+      return { game, reference, options, answer: options.indexOf(reference), limit }
     }
     case 'digit': {
-      const length = Math.min(13, 2 + d + span)
+      const length = Math.min(13, Math.max(3, d + 1) + span)
       const digits = range(length).map(() => rng.int(0, 9)).join('')
-      return { game, digits, rule: d <= 2 && index % 3 === 0 ? 'forward' : rng.pick(['forward', 'reverse', 'ascending']),
-        exposure: Math.max(900, 550 * length - 190 * d), limit: 4200 + length * 500 }
+      return { game, digits, rule: recallRule(index, roundLimit),
+        exposure: digitLead + (1100 - 100 * d) * length, limit: 5000 + length * 600 }
     }
     case 'the-switch': {
-      const rule = switchRule(seed, index), max = 5 + d * 4
+      const rule = switchRule(seed, index), max = [5, 9, 9, 15, 25][d - 1]
       const a = rng.int(1, max), b = rng.int(1, max)
-      const first = range(d <= 2 ? 2 : 3).map(() => rng.pick(['←', '→'])).join('')
+      const first = range(Math.min(4, d + 1)).map(() => rng.pick(['←', '→'])).join('')
       const alter = rng.int(0, first.length - 1)
       const second = rng.int(0, 1) ? first : [...first].map((x, i) => i === alter ? (x === '←' ? '→' : '←') : x).join('')
-      return { game, a, b, arrows: [first, second], rule, answer: rule === 'sum' ? (a + b) % 2 : Number(first !== second),
-        limit: 3600 - d * 410, switched: index > 0 && switchRule(seed, index - 1) !== rule }
+      return { game, a, b, arrows: [first, second], rule, answer: rule === 'sum' ? (a + b) % 2 : Number(first === second),
+        limit: 5100 - d * 700, switched: index > 0 && switchRule(seed, index - 1) !== rule }
     }
     case 'shapeshift': {
       const shape = rng.pick(['circle', 'square'] as const)
-      return { game, shape, answer: shape === 'circle' ? 1 : 0, delay: rng.int(160, 550 - d * 25), limit: 1080 - d * 100 }
+      const side = rng.pick(['left', 'right'] as const)
+      return { game, shape, side, answer: shape === 'circle' ? 1 : 0, delay: rng.int(300, 850 - d * 50), limit: 1600 - d * 200 }
     }
   }
 }
@@ -252,10 +282,10 @@ export type ZapAction =
 
 const rounds = new Map<string, Round>()
 export function roundAt(config: ZapConfig, state: Pick<ZapState, 'index' | 'span'>) {
-  const key = [config.game, config.seed, config.difficulty, config.duration, state.index, state.span].join('/')
+  const key = [config.game, config.seed, config.difficulty, config.duration, config.roundLimit, state.index, state.span].join('/')
   const cached = rounds.get(key)
   if (cached) return cached
-  const generated = makeRound(config.game, config.seed, state.index, config.difficulty, config.duration, state.span)
+  const generated = makeRound(config.game, config.seed, state.index, config.difficulty, config.duration, state.span, config.roundLimit)
   if (rounds.size >= 64) rounds.delete(rounds.keys().next().value!)
   rounds.set(key, generated)
   return generated
@@ -296,11 +326,47 @@ export function zapDeadline(round: Round) {
   }
 }
 
+function rapidNote(round: Extract<Round, { game: 'code-compare' | 'the-switch' | 'shapeshift' }>) {
+  if (round.game === 'code-compare') return 'Match was ' + (round.answer + 1) + ' · ' + round.reference
+  if (round.game === 'shapeshift') return round.shape === 'circle' ? 'Circle · Right' : 'Square · Left'
+  if (round.rule === 'arrows') return round.answer ? 'Identical rows · Yes' : 'Different rows · No'
+  return round.a + ' + ' + round.b + ' = ' + (round.a + round.b) + (round.answer ? ' · Odd' : ' · Even')
+}
+
 function advance(config: ZapConfig, state: ZapState, time: number, entry: Omit<ZapEntry, 'round'>): ZapState {
   const index = state.index + 1
-  const span = config.game === 'digit' ? Math.max(0, state.span + (entry.state === 'correct' ? 1 : -1)) : state.span
+  let span = state.span
+  if (config.game === 'digit') {
+    if (recallRule(index, config.roundLimit) !== recallRule(state.index, config.roundLimit)) span = 0
+    else if (index % 2 === 0) {
+      const successes = Number(state.entries.at(-1)?.state === 'correct') + Number(entry.state === 'correct')
+      span = Math.max(0, span + successes - 1)
+    }
+  }
   const next = { index, onset: time, entries: [...state.entries, { ...entry, round: state.index }], span }
-  return { ...next, work: zapFinished(config, next as ZapState) ? state.work : workFor(roundAt(config, next)) }
+  return { ...next, work: time >= config.duration || zapFinished(config, next as ZapState) ? state.work : workFor(roundAt(config, next)) }
+}
+
+function missedRound(round: Round): Omit<ZapEntry, 'round'> {
+  const missed = { state: 'missed' } as const
+  switch (round.game) {
+    case 'skyscrapers':
+      return { ...missed, note: 'From the start, move ' + round.optimal.map(([a, b]) => (a + 1) + ' → ' + (b + 1)).join(', ') }
+    case 'figure-it-out':
+      return { ...missed, note: 'Target · ' + round.target.map((x, i) => attributes[i].values[x]).join(', ') }
+    case 'number-box': {
+      const steps = solveBox(round.values, round.target, true) ?? solveBox(round.values, round.target)
+      if (!steps) return missed
+      const [solution] = boxTiles(round, { kind: 'box', steps, selected: [], op: null })
+      return { ...missed, note: solution.label + ' = ' + round.target }
+    }
+    case 'balloon': return { ...missed, note: 'Time expired before collecting', earned: 0 }
+    case 'digit': return { ...missed, span: round.digits.length, note: 'Expected ' + digitAnswer(round) }
+    case 'the-switch': return { ...missed, switched: round.switched, note: rapidNote(round) }
+    case 'code-compare':
+    case 'shapeshift': return { ...missed, note: rapidNote(round) }
+    case 'grill-master': return { ...missed, note: 'Left on the grill' }
+  }
 }
 
 export function tickZap(config: ZapConfig, state: ZapState, elapsed: number): ZapState {
@@ -311,19 +377,17 @@ export function tickZap(config: ZapConfig, state: ZapState, elapsed: number): Za
     if (round.game !== 'grill-master') return state
     const acted = new Set(state.work.acted)
     const missed = round.items.flatMap((item, i): ZapEntry[] => item.leave <= time && !acted.has(i)
-      ? [{ round: i, state: 'missed', note: 'Left on the grill' }] : [])
+      ? [{ round: i, ...missedRound(round) }] : [])
     return missed.length ? { ...state, work: { kind: 'grill', acted: [...acted, ...missed.map(e => e.round)] }, entries: [...state.entries, ...missed] } : state
   }
   let next = state
-  while (!zapFinished(config, next)) {
+  // The section clock also ends puzzles with no individual deadline. Never
+  // start another puzzle at the exact instant the section runs out.
+  while (!zapFinished(config, next) && next.onset < config.duration) {
     const round = roundAt(config, next)
-    const deadline = next.onset + zapDeadline(round)
+    const deadline = Math.min(config.duration, next.onset + zapDeadline(round))
     if (deadline > time) break
-    next = advance(config, next, deadline, {
-      state: 'missed',
-      ...(round.game === 'the-switch' ? { switched: round.switched } : {}),
-      ...(round.game === 'digit' ? { span: round.digits.length, note: 'Expected ' + digitAnswer(round) } : {}),
-    })
+    next = advance(config, next, deadline, missedRound(round))
   }
   return next
 }
@@ -353,7 +417,7 @@ export function playZap(config: ZapConfig, previous: ZapState, time: number, act
   if (round.game === 'balloon' && work.kind === 'balloon') {
     if (action.type === 'pump') return work.pumps + 1 < round.burst ? update({ ...work, pumps: work.pumps + 1 }) :
       finish({ state: 'wrong', earned: -round.penalty, note: 'Burst on pump ' + round.burst })
-    if (action.type === 'collect') return finish({ state: 'correct', earned: work.pumps * round.reward, note: 'Cashed out after ' + work.pumps + ' pumps' })
+    if (action.type === 'collect' && work.pumps > 0) return finish({ state: 'correct', earned: work.pumps * round.reward, note: 'Cashed out after ' + work.pumps + (work.pumps === 1 ? ' pump' : ' pumps') })
   }
   if (round.game === 'grill-master' && work.kind === 'grill' && action.type === 'grill') {
     const item = round.items[action.index]
@@ -405,6 +469,7 @@ export function playZap(config: ZapConfig, previous: ZapState, time: number, act
     return finish({
       state: action.index === round.answer ? 'correct' : 'wrong',
       latency: latency - (round.game === 'shapeshift' ? round.delay : 0),
+      note: rapidNote(round),
       ...(round.game === 'the-switch' ? { switched: round.switched } : {}),
     })
   }
